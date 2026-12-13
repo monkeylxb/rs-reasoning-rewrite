@@ -1,0 +1,38 @@
+{
+  "manifestVersion": 2,
+  "publisher": "personal",
+  "name": "reasoning-rewrite",
+  "displayName": "推理强度映射",
+  "version": "0.1.0",
+  "description": "按请求模型单次映射 Responses 和 Chat Completions 的推理强度",
+  "license": "Apache-2.0",
+  "engines": { "codex-proxy-rs": ">=3.64.0, <3.65.0" },
+  "main": "bin/reasoning-rewrite",
+  "runtime": "trustedProcess",
+  "contributes": {
+    "management": { "version": 2 },
+    "middleware": {
+      "version": 6,
+      "stages": ["request"],
+      "inputFormats": ["openai", "chat_completions"],
+      "outputFormats": ["openai", "chat_completions"]
+    }
+  },
+  "configurationSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+  "resources": {
+    "web/index.html": "text/html",
+    "web/app.js": "text/javascript",
+    "web/app.css": "text/css",
+    "legal/Apache-2.0.txt": "text/plain",
+    "legal/Notices.txt": "text/plain"
+  },
+  "state": [{
+    "namespace": "reasoning-rewrite",
+    "schemaVersion": 1,
+    "schema": { "type": "object" },
+    "maximumRecords": 1,
+    "maximumBytes": 1048576,
+    "maximumValueBytes": 262144,
+    "migratesFrom": []
+  }]
+}

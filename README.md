@@ -1,0 +1,73 @@
+# RS 推理强度映射
+
+独立网关插件 `personal.reasoning-rewrite`。在 RS 的 `request` 阶段按客户端模型名匹配，为每个显式传入的推理强度执行一次映射。插件不改模型名、不调用外部服务，也不修改 RS 全局配置
+
+![推理强度映射设置与单次匹配预览](docs/chain.png)
+
+[默认设置](docs/settings.png) · [窄屏深色模式](docs/mobile.png) · [下载最新版本](https://github.com/monkeylxb/rs-reasoning-rewrite/releases/latest)
+
+## 安装
+
+面向 RS 3.64.x 稳定版，要求清单 v2、RPC v7、middleware v6 和 management v2
+
+**从 GitHub 安装** 在 RS「插件管理」选择 GitHub 来源，填写 `monkeylxb/rs-reasoning-rewrite`，标签留空获取最新稳定版，或填写 `v0.1.0` 安装首版
+
+**手动安装** 从 [Releases](https://github.com/monkeylxb/rs-reasoning-rewrite/releases) 下载与 **RS 服务端或容器** 匹配的安装包及同名 `.sha256` 文件
+
+| 平台 | 文件名后缀 |
+| --- | --- |
+| Linux x86_64，glibc ≥ 2.28 | `x86_64-unknown-linux-gnu.tar.gz` |
+| Linux ARM64，glibc ≥ 2.28 | `aarch64-unknown-linux-gnu.tar.gz` |
+| Apple 芯片 Mac | `aarch64-apple-darwin.tar.gz` |
+
+在下载目录运行 `shasum -a 256 -c *.sha256` 校验，在 RS「插件管理」上传对应的 `.tar.gz`。GitHub 自动生成的 Source code 压缩包不能直接安装
+
+**确认启用** 插件以宿主身份运行，确认来源、版本、平台和摘要后再安装。RS 可能自动启用，默认覆盖全部模型。确认已绑定 `request`，打开「推理强度映射」，用「映射预览」核对修改后保存。若要暂停全部改写，可在 RS 停用插件
+
+## 规则
+
+- 默认将字符串 `"none"` 和空值分别改为 `"high"`。空值包括空字符串、纯空白和 JSON `null`。缺省字段、非字符串且非 null 的值和未命中的档位原样通过
+- 模型范围按 RS 全局映射前的模型 ID 精确匹配。客户端使用别名时填写别名。多个 ID 可以用中英文逗号或空格分隔
+- 支持新增、删除、独立启停及自定义档位。同一传入值只能出现一次。例如同时启用 `none → high` 和 `high → xhigh` 时，传入 `none` 的插件输出为 `high`。第二条仅作为演示，首次安装不启用
+- `/v1/responses` 的 HTTP、SSE 和 WebSocket 请求处理顶层 `reasoning.effort` 及 `input` 中各条 `configuration_update` 的同名字段，不递归改写消息、工具或元数据
+- `/v1/chat/completions` 优先处理显式 `reasoning_effort`，包括 null。缺少这个字段时处理扩展字段 `reasoning.effort`
+- 模拟请求只计算插件输出。RS 下游仍会执行内置兼容逻辑，可能把 `none` 改成 `low`。自定义档位不会自动检查上游支持情况，目标不受支持可能导致请求失败
+
+## 配置与故障处理
+
+管理页面通过 RS 宿主桥访问 `GET/POST api/config`。配置保存在当前实例的私有状态，按版本写入。多人同时操作遇到冲突时先保留自己的修改，再重新加载并合并。重置恢复上次读取或保存的配置
+
+进程首次处理适用请求时加载规则，后续请求复用内存快照。管理页重新加载或成功保存后更新本进程的规则。读取失败时该次请求原样交给下一层，下一次重试读取。多个独立进程之间没有主动广播刷新
+
+## 开发与验证
+
+使用 Rust 1.99.1、Node.js 24、pnpm 11。SDK 和打包工具对应 [RS 3ed61f941](https://github.com/zyycn/codex-proxy-rs/tree/3ed61f941ecd16ec4cd058465c0bdff3bb958660)。在本目录执行以下命令
+
+```sh
+corepack pnpm --dir frontend install --frozen-lockfile
+corepack pnpm --dir frontend run build
+cargo fmt --manifest-path backend/Cargo.toml -- --check
+cargo clippy --manifest-path backend/Cargo.toml --locked --all-targets --all-features -- -D warnings
+cargo test --manifest-path backend/Cargo.toml --locked
+cargo build --manifest-path backend/Cargo.toml --locked --release
+node verification/protocol-test.mjs backend/target/release/reasoning-rewrite --bench
+```
+
+`corepack pnpm --dir frontend run dev` 仅在本地开发模式且无宿主桥时使用模拟配置，演示数据保存在当前浏览器标签页。截图来自构建后的页面和模拟管理桥
+
+协议测试启动本机插件进程，模拟 RS 的握手、私有状态、配置冲突、重启及中间件回调。可选的 `--bench` 对各尺寸串行预热 10 次并采样 100 次，包含 Node 编解码、进程通信和改写，不含真实 RS 调度、并发排队或上游推理
+
+### 打包
+
+将官方 `cpr-plugin` 放入 PATH，先构建前端。Linux 交叉编译还需要 Zig 和 cargo-zigbuild。以下示例生成 Linux x86_64 安装包
+
+```sh
+target=x86_64-unknown-linux-gnu
+rustup target add "$target"
+cargo zigbuild --manifest-path backend/Cargo.toml --release --locked --target "$target.2.28"
+cpr-plugin package --manifest plugin.json \
+  --binary "backend/target/$target/release/reasoning-rewrite" \
+  --target "$target" --resource-map web=frontend/dist --output-dir dist/v0.1.0
+```
+
+Linux ARM64 将 target 改为 `aarch64-unknown-linux-gnu`。Apple 芯片 Mac 使用 `aarch64-apple-darwin` 和 `cargo build --release --locked --manifest-path backend/Cargo.toml --target "$target"`，打包命令相同
