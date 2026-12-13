@@ -8,9 +8,11 @@
 
 ## 安装
 
-面向 RS 3.64.x 稳定版，要求清单 v2、RPC v7、middleware v6 和 management v2
+支持 RS 3.64.x 和 3.65.x 稳定版，要求清单 v2、RPC v7、middleware v6 和 management v2
 
-**从 GitHub 安装** 在 RS「插件管理」选择 GitHub 来源，填写 `monkeylxb/rs-reasoning-rewrite`，标签留空获取最新稳定版，或填写 `v0.1.0` 安装首版
+**从 GitHub 安装** 在 RS「插件管理」选择 GitHub 来源，填写 `monkeylxb/rs-reasoning-rewrite`，标签留空获取最新稳定版，或填写 `v0.1.1` 安装此版本
+
+**从 v0.1.0 升级** 在插件管理中安装 v0.1.1，将原实例切换到新版本，确认状态为运行中并核对已有规则。v0.1.0 在 RS 3.65.0 上需要手动确认兼容性，重启后需再次确认。v0.1.1 已更新兼容范围，映射规则和配置格式保持不变
 
 **手动安装** 从 [Releases](https://github.com/monkeylxb/rs-reasoning-rewrite/releases) 下载与 **RS 服务端或容器** 匹配的安装包及同名 `.sha256` 文件
 
@@ -67,7 +69,7 @@ rustup target add "$target"
 cargo zigbuild --manifest-path backend/Cargo.toml --release --locked --target "$target.2.28"
 cpr-plugin package --manifest plugin.json \
   --binary "backend/target/$target/release/reasoning-rewrite" \
-  --target "$target" --resource-map web=frontend/dist --output-dir dist/v0.1.0
+  --target "$target" --resource-map web=frontend/dist --output-dir dist/v0.1.1
 ```
 
 Linux ARM64 将 target 改为 `aarch64-unknown-linux-gnu`。Apple 芯片 Mac 使用 `aarch64-apple-darwin` 和 `cargo build --release --locked --manifest-path backend/Cargo.toml --target "$target"`，打包命令相同
