@@ -8,11 +8,11 @@
 
 ## 安装
 
-支持 RS 3.64.x、3.65.x 稳定版和 3.66.0-rc.1，要求清单 v2、RPC v7、middleware v6 和 management v2
+支持 RS 3.54.0 及以上版本（不设上限）；RC 版本按 RS 插件管理的兼容性确认流程启用。要求清单 v2、RPC v7、middleware v6 和 management v2
 
-**从 GitHub 安装** 在 RS「插件管理」选择 GitHub 来源，填写 `monkeylxb/rs-reasoning-rewrite`，标签留空获取最新稳定版，或填写 `v0.1.2` 安装此版本
+**从 GitHub 安装** 在 RS「插件管理」选择 GitHub 来源，填写 `monkeylxb/rs-reasoning-rewrite`，标签留空获取最新稳定版，或填写 `v0.1.3` 安装此版本
 
-**从 v0.1.0 或 v0.1.1 升级** 在插件管理中安装 v0.1.2，将原实例切换到新版本。原有模型范围和规则保留，自动增加并启用“未传字段 → high”。如需保持旧行为，停用或删除该规则并保存。补充推理强度可能改变上游耗时和用量
+**从 v0.1.0、v0.1.1 或 v0.1.2 升级** 在插件管理中安装 v0.1.3，将原实例切换到新版本。原有模型范围和规则保留，自动增加并启用“未传字段 → high”。如需保持旧行为，停用或删除该规则并保存。补充推理强度可能改变上游耗时和用量
 
 **回退提醒** v0.1.2 保存的配置增加了 `missing` 字段，旧版插件无法读取这个字段。计划回退时，请先备份旧配置。只想恢复原有映射行为时，直接停用“未传字段”即可
 
@@ -71,7 +71,7 @@ rustup target add "$target"
 cargo zigbuild --manifest-path backend/Cargo.toml --release --locked --target "$target.2.28"
 cpr-plugin package --manifest plugin.json \
   --binary "backend/target/$target/release/reasoning-rewrite" \
-  --target "$target" --resource-map web=frontend/dist --output-dir dist/v0.1.2
+  --target "$target" --resource-map web=frontend/dist --output-dir dist/v0.1.3
 ```
 
 Linux ARM64 将 target 改为 `aarch64-unknown-linux-gnu`。Apple 芯片 Mac 使用 `aarch64-apple-darwin` 和 `cargo build --release --locked --manifest-path backend/Cargo.toml --target "$target"`，打包命令相同
