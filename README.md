@@ -1,6 +1,6 @@
 # RS 推理强度映射
 
-独立网关插件 `personal.reasoning-rewrite`。在 RS 的 `request` 阶段按客户端模型名匹配，为每个显式传入的推理强度执行一次映射。插件不改模型名、不调用外部服务，也不修改 RS 全局配置
+独立网关插件 `personal.reasoning-rewrite`。在 RS 的 `request` 阶段按客户端模型名匹配，单次映射推理强度，也可为缺少该字段的请求补充默认档位。插件不改模型名、不调用外部服务，也不修改 RS 全局配置
 
 ![推理强度映射设置与单次匹配预览](docs/chain.png)
 
@@ -8,11 +8,13 @@
 
 ## 安装
 
-支持 RS 3.64.x 和 3.65.x 稳定版，要求清单 v2、RPC v7、middleware v6 和 management v2
+支持 RS 3.64.x、3.65.x 稳定版和 3.66.0-rc.1，要求清单 v2、RPC v7、middleware v6 和 management v2
 
-**从 GitHub 安装** 在 RS「插件管理」选择 GitHub 来源，填写 `monkeylxb/rs-reasoning-rewrite`，标签留空获取最新稳定版，或填写 `v0.1.1` 安装此版本
+**从 GitHub 安装** 在 RS「插件管理」选择 GitHub 来源，填写 `monkeylxb/rs-reasoning-rewrite`，标签留空获取最新稳定版，或填写 `v0.1.2` 安装此版本
 
-**从 v0.1.0 升级** 在插件管理中安装 v0.1.1，将原实例切换到新版本，确认状态为运行中并核对已有规则。v0.1.0 在 RS 3.65.0 上需要手动确认兼容性，重启后需再次确认。v0.1.1 已更新兼容范围，映射规则和配置格式保持不变
+**从 v0.1.0 或 v0.1.1 升级** 在插件管理中安装 v0.1.2，将原实例切换到新版本。原有模型范围和规则保留，自动增加并启用“未传字段 → high”。如需保持旧行为，停用或删除该规则并保存。补充推理强度可能改变上游耗时和用量
+
+**回退提醒** v0.1.2 保存的配置增加了 `missing` 字段，旧版插件无法读取这个字段。计划回退时，请先备份旧配置。只想恢复原有映射行为时，直接停用“未传字段”即可
 
 **手动安装** 从 [Releases](https://github.com/monkeylxb/rs-reasoning-rewrite/releases) 下载与 **RS 服务端或容器** 匹配的安装包及同名 `.sha256` 文件
 
@@ -28,16 +30,16 @@
 
 ## 规则
 
-- 默认将字符串 `"none"` 和空值分别改为 `"high"`。空值包括空字符串、纯空白和 JSON `null`。缺省字段、非字符串且非 null 的值和未命中的档位原样通过
+- 默认将 `"none"`、空值、未传字段分别映射为 `"high"`。空值包括空字符串、纯空白和显式传给强度字段的 JSON `null`。其他非字符串和未命中的档位原样通过
 - 模型范围按 RS 全局映射前的模型 ID 精确匹配。客户端使用别名时填写别名。多个 ID 可以用中英文逗号或空格分隔
 - 支持新增、删除、独立启停及自定义档位。同一传入值只能出现一次。例如同时启用 `none → high` 和 `high → xhigh` 时，传入 `none` 的插件输出为 `high`。第二条仅作为演示，首次安装不启用
-- `/v1/responses` 的 HTTP、SSE 和 WebSocket 请求处理顶层 `reasoning.effort` 及 `input` 中各条 `configuration_update` 的同名字段，不递归改写消息、工具或元数据
-- `/v1/chat/completions` 优先处理显式 `reasoning_effort`，包括 null。缺少这个字段时处理扩展字段 `reasoning.effort`
+- `/v1/responses` 的 HTTP、SSE 和 WebSocket 请求处理顶层 `reasoning.effort` 及 `input` 中各条 `configuration_update` 的同名字段，不递归改写消息、工具或元数据。没有强度时补充顶层 `reasoning.effort`，保留已有 `summary` 等属性。请求带有非空 `previous_response_id` 或更新项已有强度字段时跳过补充，显式值仍按规则映射
+- `/v1/chat/completions` 优先处理显式 `reasoning_effort`，包括 null。缺少这个字段时处理扩展字段 `reasoning.effort`。两者都缺失时补充 `reasoning_effort`
 - 模拟请求只计算插件输出。RS 下游仍会执行内置兼容逻辑，可能把 `none` 改成 `low`。自定义档位不会自动检查上游支持情况，目标不受支持可能导致请求失败
 
 ## 配置与故障处理
 
-管理页面通过 RS 宿主桥访问 `GET/POST api/config`。配置保存在当前实例的私有状态，按版本写入。多人同时操作遇到冲突时先保留自己的修改，再重新加载并合并。重置恢复上次读取或保存的配置
+管理页面通过 RS 宿主桥访问 `GET/POST api/config`。配置保存在当前实例的私有状态，按版本写入。多人同时操作遇到冲突时先保留自己的修改，再重新加载并合并。重置恢复上次读取或保存的配置。配置字段顺序不同不会触发“尚未保存”。管理 API 的 `config.missing` 是独立规则，示例为 `{"enabled":true,"to":"high"}`。省略时采用默认值，传 `null` 表示删除
 
 进程首次处理适用请求时加载规则，后续请求复用内存快照。管理页重新加载或成功保存后更新本进程的规则。读取失败时该次请求原样交给下一层，下一次重试读取。多个独立进程之间没有主动广播刷新
 
@@ -69,7 +71,7 @@ rustup target add "$target"
 cargo zigbuild --manifest-path backend/Cargo.toml --release --locked --target "$target.2.28"
 cpr-plugin package --manifest plugin.json \
   --binary "backend/target/$target/release/reasoning-rewrite" \
-  --target "$target" --resource-map web=frontend/dist --output-dir dist/v0.1.1
+  --target "$target" --resource-map web=frontend/dist --output-dir dist/v0.1.2
 ```
 
 Linux ARM64 将 target 改为 `aarch64-unknown-linux-gnu`。Apple 芯片 Mac 使用 `aarch64-apple-darwin` 和 `cargo build --release --locked --manifest-path backend/Cargo.toml --target "$target"`，打包命令相同

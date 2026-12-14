@@ -134,6 +134,13 @@ try {
   const first = await request('api/config')
   assert.equal(first.status,200)
   assert.equal(first.value.version,null)
+  assert.deepEqual(first.value.config.missing, {to:'high', enabled:true})
+  const missing = {model:'alias', input:'hello'}
+  assert.equal((await run(missing)).value.reasoning.effort,'high')
+  assert.equal((await run({...missing, reasoning:{summary:'auto'}}, 'http_sse')).value.reasoning.summary,'auto')
+  assert.equal((await run({model:'alias',messages:[]},'http_json',true)).value.reasoning_effort,'high')
+  assert.equal((await run({...missing,type:'response.create'},'web_socket')).value.reasoning.effort,'high')
+  assert.equal((await run({...missing,type:'response.create',previous_response_id:'resp_1'},'web_socket')).body,'preserve')
   const body = { model:'alias',input:'hello',reasoning:{effort:'none'} }
   assert.equal((await run(body)).value.reasoning.effort,'high')
   const settings = { version:null, config:{scope:'selected',models:['alias'],rules:[
@@ -142,6 +149,8 @@ try {
   const saved = await request('api/config',settings)
   assert.equal(saved.status,200)
   assert.equal(saved.value.version,1)
+  assert.deepEqual(saved.value.config.missing,{to:'high',enabled:true})
+  assert.equal((await run({...missing,model:'other'})).body,'preserve')
   assert.equal((await run(body,'http_sse')).value.reasoning.effort,'medium')
   assert.equal((await run({...body,model:'other'})).body,'preserve')
   assert.equal((await run({model:'alias',messages:[],reasoning_effort:null},'http_json',true)).value.reasoning_effort,'low')
@@ -154,6 +163,12 @@ try {
   await start()
   assert.equal((await run(body)).value.reasoning.effort,'medium')
   assert.deepEqual((await request('api/config')).value,saved.value)
+  const disabled = await request('api/config',{version:1,config:{...settings.config,missing:null}})
+  assert.equal(disabled.status,200)
+  await stop()
+  await start()
+  assert.equal((await run(missing)).body,'preserve')
+  assert.equal((await run(body)).value.reasoning.effort,'medium')
   console.log('PASS RPC v7 · registration, cached state, CAS, restart, HTTP/SSE/WS, Chat, bypass')
   if (process.argv.includes('--bench')) {
     for (const size of [4096, 65536, 262144, 1048576]) {

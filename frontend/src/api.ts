@@ -1,5 +1,6 @@
-export type Rule = { from: string; to: string; enabled: boolean }
-export type Config = { scope: 'all' | 'selected'; models: string[]; rules: Rule[] }
+type Target = { to: string; enabled: boolean }
+export type Rule = Target & { from: string | null }
+export type Config = { scope: 'all' | 'selected'; models: string[]; rules: (Target & { from: string })[]; missing: Target | null }
 export type Snapshot = { version: number | null; config: Config }
 
 declare global {
@@ -17,12 +18,12 @@ export const preview = import.meta.env.DEV && !window.codexProxyPlugin
 
 export async function settings(input?: Snapshot): Promise<Snapshot> {
   if (preview) {
-    const key = 'reasoning-rewrite-preview'
+    const key = 'reasoning-rewrite-preview-v2'
     if (input) sessionStorage.setItem(key, JSON.stringify(input))
     const saved = sessionStorage.getItem(key)
     return saved ? JSON.parse(saved) : {
       version: null,
-      config: { scope: 'all', models: [], rules: [
+      config: { scope: 'all', models: [], missing: { to: 'high', enabled: true }, rules: [
         { from: 'none', to: 'high', enabled: true },
         { from: '', to: 'high', enabled: true },
         { from: 'high', to: 'xhigh', enabled: true },

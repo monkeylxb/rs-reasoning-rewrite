@@ -1,4 +1,4 @@
-//! 精确匹配原始档位，仅替换命中的 JSON 值，保留其余字节
+//! 精确匹配原始档位，替换命中的 JSON 值或补入缺省字段，保留其余字节
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -14,7 +14,24 @@ pub struct Rule {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct MissingRule {
+    pub to: String,
+    pub enabled: bool,
+}
+
+// 旧配置没有 missing，按默认规则升级。显式 null 表示用户已删除该规则。
+fn default_missing() -> Option<MissingRule> {
+    Some(MissingRule {
+        to: "high".into(),
+        enabled: true,
+    })
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default = "default_missing")]
+    pub missing: Option<MissingRule>,
     pub scope: Scope,
     pub models: Vec<String>,
     pub rules: Vec<Rule>,
@@ -31,6 +48,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             scope: Scope::All,
+            missing: default_missing(),
             models: Vec::new(),
             rules: ["none", ""]
                 .into_iter()
@@ -49,6 +67,7 @@ pub struct Plan {
     models: Option<HashSet<String>>,
     // 预编码目标，避免每次请求重新转义自定义档位
     targets: HashMap<String, Vec<u8>>,
+    missing: Option<Vec<u8>>,
 }
 
 impl Config {
@@ -82,7 +101,18 @@ impl Config {
                 );
             }
         }
-        Ok(Plan { models, targets })
+        let missing = match &self.missing {
+            Some(rule) if !valid(&rule.to) => return Err("请填写有效的推理档位"),
+            Some(rule) if rule.enabled => {
+                Some(serde_json::to_vec(&rule.to).map_err(|_| "档位编码失败")?)
+            }
+            _ => None,
+        };
+        Ok(Plan {
+            models,
+            targets,
+            missing,
+        })
     }
 }
 
@@ -110,6 +140,57 @@ fn nested<'a>(body: &Object<'a>) -> Option<&'a RawValue> {
     fields(body.get("reasoning")?)?.get("effort").copied()
 }
 
+// 仅在缺省时插入一个成员，保留原始数字、空白、转义和其他字段。
+fn insert_member(bytes: &[u8], object: &[u8], key: &[u8], value: &[u8]) -> Option<Vec<u8>> {
+    let start = object.iter().position(|b| !b.is_ascii_whitespace())?;
+    if object[start] != b'{' {
+        return None;
+    }
+    let rest = &object[start + 1..];
+    let comma = *rest.iter().find(|b| !b.is_ascii_whitespace())? != b'}';
+    let pos = rest.as_ptr() as usize - bytes.as_ptr() as usize;
+    let mut out = Vec::with_capacity(bytes.len() + key.len() + value.len() + 1);
+    out.extend_from_slice(bytes.get(..pos)?);
+    out.extend_from_slice(key);
+    out.extend_from_slice(value);
+    if comma {
+        out.push(b',');
+    }
+    out.extend_from_slice(bytes.get(pos..)?);
+    Some(out)
+}
+
+fn fill_missing(api: Api, body: &Object<'_>, bytes: &[u8], target: &[u8]) -> Option<Vec<u8>> {
+    if matches!(api, Api::Chat) {
+        return insert_member(bytes, bytes, br#""reasoning_effort":"#, target);
+    }
+    // 原生续接可能继承上一轮的档位。
+    if body
+        .get("previous_response_id")
+        .is_some_and(|id| !matches!(id.get(), "null" | r#""""#))
+    {
+        return None;
+    }
+    if let Some(raw) = body.get("reasoning") {
+        if raw.get() != "null" {
+            return insert_member(bytes, raw.get().as_bytes(), br#""effort":"#, target);
+        }
+        let offset = raw.get().as_ptr() as usize - bytes.as_ptr() as usize;
+        return Some(
+            [
+                &bytes[..offset],
+                br#"{"effort":"#,
+                target,
+                b"}",
+                &bytes[offset + 4..],
+            ]
+            .concat(),
+        );
+    }
+    let value = [br#"{"effort":"#.as_slice(), target, b"}"].concat();
+    insert_member(bytes, bytes, br#""reasoning":"#, &value)
+}
+
 impl Plan {
     fn target(&self, raw: &RawValue) -> Option<&[u8]> {
         let value: Option<String> = serde_json::from_str(raw.get()).ok()?;
@@ -119,7 +200,7 @@ impl Plan {
     }
 
     pub fn rewrite(&self, api: Api, model_hint: Option<&str>, bytes: &[u8]) -> Option<Vec<u8>> {
-        if self.targets.is_empty() {
+        if self.targets.is_empty() && self.missing.is_none() {
             return None;
         }
         let body: Object<'_> = serde_json::from_slice(bytes).ok()?;
@@ -133,8 +214,10 @@ impl Plan {
                 return None;
             }
         }
+        let mut has_effort = false;
         let mut edits = Vec::new();
         let mut collect = |field: Option<&RawValue>| {
+            has_effort |= field.is_some();
             if let Some(raw) = field
                 && let Some(replacement) = self.target(raw)
             {
@@ -169,6 +252,9 @@ impl Plan {
                     }
                 }
             }
+        }
+        if !has_effort {
+            return fill_missing(api, &body, bytes, self.missing.as_deref()?);
         }
         if edits.is_empty() {
             return None;

@@ -44,15 +44,6 @@ fn null_blank_and_none_are_not_absence() {
             None
         );
     }
-    for api in [Api::Responses, Api::Chat] {
-        for v in [
-            json!({}),
-            json!({"reasoning":null}),
-            json!({"reasoning":{"summary":"auto"}}),
-        ] {
-            assert_eq!(map(&cfg, api, v), None);
-        }
-    }
 }
 
 #[test]
@@ -135,4 +126,119 @@ fn reject_ambiguous_settings() {
     assert!(cfg.compile().is_ok());
     cfg.scope = Scope::Selected;
     assert!(cfg.compile().is_err());
+}
+
+#[test]
+fn fills_missing_without_touching_other_bytes() {
+    let cfg = Config::default();
+    for value in [
+        json!({}),
+        json!({"reasoning":null}),
+        json!({"reasoning":{}}),
+    ] {
+        assert_eq!(
+            map(&cfg, Api::Responses, value.clone()),
+            Some(json!({"reasoning":{"effort":"high"}}))
+        );
+        assert_eq!(
+            map(&cfg, Api::Chat, value).unwrap()["reasoning_effort"],
+            "high"
+        );
+    }
+    let raw=br#"  { "reasoning" : { "summary": "auto" }, "n":123456789012345678901.123, "input":"hello" } "#;
+    let out = cfg
+        .compile()
+        .unwrap()
+        .rewrite(Api::Responses, None, raw)
+        .unwrap();
+    assert_eq!(out,br#"  { "reasoning" : {"effort":"high", "summary": "auto" }, "n":123456789012345678901.123, "input":"hello" } "#);
+    assert_eq!(
+        map(&cfg, Api::Chat, json!({"reasoning":{"summary":"auto"}})),
+        Some(json!({"reasoning":{"summary":"auto"},"reasoning_effort":"high"}))
+    );
+    assert!(map(&cfg, Api::Responses, json!({"reasoning":false})).is_none());
+    assert!(map(&cfg, Api::Chat, json!({"reasoning":{"effort":"low"}})).is_none());
+}
+
+#[test]
+fn missing_rule_is_independent_and_legacy_settings_upgrade() {
+    let old = json!({"scope":"selected","models":["alias"],"rules":[
+        {"from":"","to":"medium","enabled":true},
+        {"from":"high","to":"xhigh","enabled":true},
+        {"from":"missing","to":"low","enabled":true}
+    ]});
+    let mut cfg: Config = serde_json::from_value(old).unwrap();
+    let body = json!({"model":"alias"});
+    assert_eq!(
+        map(&cfg, Api::Responses, body.clone()).unwrap()["reasoning"]["effort"],
+        "high"
+    );
+    assert_eq!(
+        map(
+            &cfg,
+            Api::Chat,
+            json!({"model":"alias","reasoning_effort":null})
+        )
+        .unwrap()["reasoning_effort"],
+        "medium"
+    );
+    assert_eq!(
+        map(
+            &cfg,
+            Api::Chat,
+            json!({"model":"alias","reasoning_effort":"missing"})
+        )
+        .unwrap()["reasoning_effort"],
+        "low"
+    );
+    assert!(map(&cfg, Api::Responses, json!({"model":"other"})).is_none());
+    cfg.rules.clear();
+    cfg.missing.as_mut().unwrap().to = "custom\"target".into();
+    assert_eq!(
+        map(&cfg, Api::Responses, body.clone()).unwrap()["reasoning"]["effort"],
+        "custom\"target"
+    );
+    assert!(
+        map(
+            &cfg,
+            Api::Responses,
+            json!({"model":"alias","reasoning":{"effort":null}})
+        )
+        .is_none()
+    );
+    cfg.missing.as_mut().unwrap().enabled = false;
+    assert!(map(&cfg, Api::Chat, body.clone()).is_none());
+    cfg.missing.as_mut().unwrap().to = " ".into();
+    assert!(cfg.compile().is_err());
+    cfg.missing = None;
+    let saved: Config = serde_json::from_value(serde_json::to_value(cfg).unwrap()).unwrap();
+    assert!(map(&saved, Api::Responses, body).is_none());
+}
+
+#[test]
+fn respects_continuations_and_input_overrides() {
+    let cfg = Config::default();
+    let prev = json!({"type":"response.create","previous_response_id":"resp_123","input":[]});
+    assert!(map(&cfg, Api::Responses, prev.clone()).is_none());
+    let mut explicit = prev;
+    explicit["reasoning"] = json!({"effort":"none"});
+    assert_eq!(
+        map(&cfg, Api::Responses, explicit).unwrap()["reasoning"]["effort"],
+        "high"
+    );
+    for level in ["medium", "none"] {
+        let req = json!({"input":[{"type":"configuration_update","reasoning":{"effort":level}}]});
+        let mapped = map(&cfg, Api::Responses, req);
+        if level == "medium" {
+            assert!(mapped.is_none());
+        } else {
+            let out = mapped.unwrap();
+            assert!(out.get("reasoning").is_none());
+            assert_eq!(out["input"][0]["reasoning"]["effort"], "high");
+        }
+    }
+    let msg = json!({"input":[{"type":"message","reasoning":{"effort":"low"}}]});
+    let out = map(&cfg, Api::Responses, msg.clone()).unwrap();
+    assert_eq!(out["input"], msg["input"]);
+    assert_eq!(out["reasoning"]["effort"], "high");
 }

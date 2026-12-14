@@ -8,7 +8,7 @@ import { ZInput } from '@codex-proxy/ui/input'
 import { ZSegmented } from '@codex-proxy/ui/segmented'
 import { ZSelect } from '@codex-proxy/ui/select'
 import { ZSwitch } from '@codex-proxy/ui/switch'
-import { preview, settings, type Rule, type Snapshot } from './api'
+import { preview, settings, type Config, type Rule, type Snapshot } from './api'
 
 const saved = ref<Snapshot>()
 const scope = ref('all')
@@ -22,12 +22,28 @@ const editor = ref<{ index: number; side: 'from' | 'to' }>()
 const custom = ref('')
 const scopes = [{ value: 'all', label: '全部模型' }, { value: 'selected', label: '指定模型' }]
 const standard = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
-const levels = computed(() => [...new Set([...standard, ...rules.value.flatMap(r => [r.from, r.to]).filter(Boolean)])])
-const draft = computed<Snapshot>(() => ({
-  version: saved.value?.version ?? null,
-  config: { scope: scope.value === 'all' ? 'all' : 'selected', models: models.value, rules: rules.value },
-}))
-const dirty = computed(() => saved.value && JSON.stringify(saved.value.config) !== JSON.stringify(draft.value.config))
+const levels = computed(() => [...new Set([...standard, ...rules.value.flatMap(r => r.from ? [r.from, r.to] : [r.to])])])
+// null 只在编辑器内表示未传字段，空字符串与自定义名称保持原意。
+const draft = computed<Snapshot>(() => {
+  const config: Config = {
+    scope: scope.value === 'all' ? 'all' : 'selected', models: models.value, rules: [], missing: null,
+  }
+  for (const { from, to, enabled } of rules.value) {
+    if (from === null) config.missing = { to, enabled }
+    else config.rules.push({ from, to, enabled })
+  }
+  return { version: saved.value?.version ?? null, config }
+})
+function sameConfig(a: Config, b: Config) {
+  return a.scope === b.scope
+    && a.models.length === b.models.length && a.models.every((v, i) => v === b.models[i])
+    && a.missing?.to === b.missing?.to && a.missing?.enabled === b.missing?.enabled
+    && a.rules.length === b.rules.length && a.rules.every((v, i) => {
+      const other = b.rules[i]
+      return v.from === other.from && v.to === other.to && v.enabled === other.enabled
+    })
+}
+const dirty = computed(() => saved.value && !sameConfig(saved.value.config, draft.value.config))
 const invalid = computed(() => scope.value === 'selected' && !models.value.length ? '请填写模型 ID' : '')
 watch(draft, () => { message.value = '' }, { deep: true, flush: 'sync' })
 
@@ -37,6 +53,7 @@ function reset() {
   scope.value = config.scope
   modelList.value = config.models.join(', ')
   rules.value = config.rules.map(rule => ({ ...rule }))
+  if (config.missing) rules.value.push({ from: null, ...config.missing })
   editor.value = undefined
   error.value = message.value = ''
 }
@@ -55,12 +72,13 @@ async function sync(save = false) {
 onMounted(() => sync())
 
 // 控件的特殊选项使用独立的值域，避免与自定义档位重名
-function option(level: string) {
+function option(level: string | null) {
+  if (level === null) return { value: 'missing', label: '未传字段' }
   return { value: 'level:' + level, label: level || '空值' }
 }
 function options(index: number, side: 'from' | 'to') {
   const from = side === 'from'
-  const values = from ? ['none', '', ...levels.value.slice(1)] : levels.value
+  const values = from ? ['none', '', null, ...levels.value.slice(1)] : levels.value
   return [
     ...values.map(v => ({
       ...option(v),
@@ -84,9 +102,14 @@ function assign(index: number, side: 'from' | 'to', value: string) {
 }
 function choose(index: number, side: 'from' | 'to', value?: string) {
   if (value === 'custom') openCustom(index, side)
+  else if (value === 'missing' && side === 'from') rules.value[index].from = null
   else if (value?.startsWith('level:')) assign(index, side, value.slice(6))
 }
 function add() {
+  if (!rules.value.some(r => r.from === null)) {
+    rules.value.push({ from: null, to: 'high', enabled: true })
+    return
+  }
   const unused = ['low', 'medium', 'xhigh', 'max', 'minimal', 'none', '', ...levels.value]
     .find(v => !rules.value.some(r => r.from === v))
   if (unused === undefined) openCustom(rules.value.length, 'from')
@@ -116,13 +139,13 @@ const samples = computed(() => [
 watch(samples, values => { if (!values.some(v => v.value === sample.value)) sample.value = 'level:none' })
 const result = computed(() => {
   const v = sample.value
-  const key = v.startsWith('level:') ? v.slice(6) : ''
+  const key = v === 'missing' ? null : v.startsWith('level:') ? v.slice(6) : ''
   const before = ({ empty: '""', spaces: '"   "', null: 'null', missing: '未传' } as Record<string, string>)[v] ?? JSON.stringify(key)
   const i = rules.value.findIndex(rule => rule.from === key)
   const rule = rules.value[i]
   const reason = !sampleModel.value.trim() ? '请填写请求模型'
     : scope.value === 'selected' && !models.value.includes(sampleModel.value.trim()) ? '模型不在范围内'
-    : v === 'missing' ? '未传字段' : !rule ? '未命中规则' : !rule.enabled ? '规则已停用' : ''
+    : !rule ? '未命中规则' : !rule.enabled ? '规则已停用' : ''
   const chained = !reason && rules.value.some(r => r.enabled && r.from === rule.to)
   return { before, after: reason ? before : JSON.stringify(rule.to), match: !reason,
     text: reason || '命中第 ' + (i + 1) + ' 条',
@@ -173,7 +196,7 @@ const locked = computed(() => pending.value || !!editor.value)
           </div>
           <p v-if="custom && customError" role="alert">{{ customError }}</p>
         </div>
-        <p class="hint">空值包括空字符串、纯空白和 null，未传字段时保持原样</p>
+        <p class="hint">空值包括空字符串、纯空白和 null。“未传字段”用于补充缺少的推理强度，原生续接和已有强度更新的请求除外。</p>
         <footer class="bar">
           <span role="status">{{ invalid || message || (dirty ? '尚未保存' : '') }}</span>
           <div class="actions"><ZButton :disabled="pending" @click="reset">重置</ZButton>
