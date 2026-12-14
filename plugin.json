@@ -3,10 +3,10 @@
   "publisher": "personal",
   "name": "reasoning-rewrite",
   "displayName": "推理强度映射",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "按请求模型单次映射 Responses 和 Chat Completions 的推理强度",
   "license": "Apache-2.0",
-  "engines": { "codex-proxy-rs": ">=3.64.0, <=3.66.0-rc.1" },
+  "engines": { "codex-proxy-rs": ">=3.54.0" },
   "main": "bin/reasoning-rewrite",
   "runtime": "trustedProcess",
   "contributes": {
