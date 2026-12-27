@@ -1,4 +1,4 @@
-//! 每个进程复用已编译的配置，管理页和请求共享同一份快照
+//! 每个进程复用已编译的配置；请求路径按宿主状态版本核对后决定是否重载
 
 use crate::{
     host,
@@ -21,18 +21,25 @@ pub struct Snapshot {
     config: Config,
 }
 
+struct Cached {
+    version: Option<u64>,
+    plan: Arc<Plan>,
+}
+
 #[derive(Default)]
 pub struct App {
-    plan: Mutex<Option<Arc<Plan>>>,
+    plan: Mutex<Option<Cached>>,
 }
 
 impl App {
-    async fn read(
-        host: &HostClient,
-        cache: &mut Option<Arc<Plan>>,
-    ) -> Result<Snapshot, PluginFault> {
+    fn remember(cache: &mut Option<Cached>, version: Option<u64>, plan: Arc<Plan>) {
+        *cache = Some(Cached { version, plan });
+    }
+
+    async fn read(host: &HostClient, cache: &mut Option<Cached>) -> Result<Snapshot, PluginFault> {
         let (config, version) = host::load::<Config>(host, KEY).await?;
-        *cache = Some(Arc::new(config.compile().map_err(host::fault)?));
+        let plan = Arc::new(config.compile().map_err(host::fault)?);
+        Self::remember(cache, version, plan);
         Ok(Snapshot { version, config })
     }
 
@@ -62,17 +69,28 @@ impl App {
                     err
                 }
             })?;
-        *guard = Some(plan);
+        Self::remember(&mut guard, Some(version), plan);
         input.version = Some(version);
         Ok(input)
     }
 
     async fn current(&self, host: &HostClient) -> Result<Arc<Plan>, PluginFault> {
         let mut cache = self.plan.lock().await;
-        if cache.is_none() {
-            Self::read(host, &mut cache).await?;
+        let (config, version) = host::load::<Config>(host, KEY).await?;
+        if let Some(cached) = cache.as_ref()
+            && cached.version == version
+        {
+            return Ok(cached.plan.clone());
         }
-        cache.clone().ok_or_else(|| host::fault("规则未加载"))
+        let plan = match config.compile() {
+            Ok(plan) => Arc::new(plan),
+            Err(message) => {
+                *cache = None;
+                return Err(host::fault(message));
+            }
+        };
+        Self::remember(&mut cache, version, plan.clone());
+        Ok(plan)
     }
 
     pub async fn handle(&self, call: RequestCall) -> Result<MiddlewareResponse, PluginFault> {
