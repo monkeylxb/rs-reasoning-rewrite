@@ -8,11 +8,13 @@
 
 ## 安装
 
-支持 RS 3.54.0 及以上版本（不设上限）；RC 版本按 RS 插件管理的兼容性确认流程启用。要求清单 v2、RPC v7、middleware v6 和 management v2
+支持 RS 3.54.0 及以上版本（不设上限）；RC 版本按 RS 插件管理的兼容性确认流程启用。要求清单 v2、RPC v9、middleware v7 和 management v2。本插件只挂 `request` 阶段；该阶段的只读 `account_relation` 由宿主固定为 `unknown`，插件不按账号关系分支
 
-**从 GitHub 安装** 在 RS「插件管理」选择 GitHub 来源，填写 `monkeylxb/rs-reasoning-rewrite`，标签留空获取最新稳定版，或填写 `v0.1.3` 安装此版本
+**从 GitHub 安装** 在 RS「插件管理」选择 GitHub 来源，填写 `monkeylxb/rs-reasoning-rewrite`，标签留空获取最新稳定版，或填写 `v0.1.4` 安装此版本
 
-**从 v0.1.0、v0.1.1 或 v0.1.2 升级** 在插件管理中安装 v0.1.3，将原实例切换到新版本。模型范围和已有规则保留。v0.1.0 和 v0.1.1 的旧配置在读取时会按默认值增加并启用“未传字段 → high”；v0.1.2 已包含此规则，升级时沿用当前配置，不会重复增加。若不希望补充缺省强度，可在管理页停用或删除该规则并保存。补充推理强度可能改变上游耗时和用量
+**从 v0.1.3 升级** 在插件管理中安装 v0.1.4，将原实例切换到新版本。模型范围和已有规则保留。本版按 RS 3.70.0 的 RPC v9 与 middleware v7 重建，配置格式与映射规则不变
+
+**从 v0.1.0、v0.1.1 或 v0.1.2 升级** 在插件管理中安装 v0.1.4，将原实例切换到新版本。模型范围和已有规则保留。v0.1.0 和 v0.1.1 的旧配置在读取时会按默认值增加并启用“未传字段 → high”；v0.1.2 已包含此规则，升级时沿用当前配置，不会重复增加。若不希望补充缺省强度，可在管理页停用或删除该规则并保存。补充推理强度可能改变上游耗时和用量
 
 **回退提醒** v0.1.2 保存的配置增加了 `missing` 字段，旧版插件无法读取这个字段。计划回退时，请先备份旧配置。只想恢复原有映射行为时，直接停用“未传字段”即可
 
@@ -41,11 +43,11 @@
 
 管理页面通过 RS 宿主桥访问 `GET/POST api/config`。配置保存在当前实例的私有状态，按版本写入。多人同时操作遇到冲突时先保留自己的修改，再重新加载并合并。重置恢复上次读取或保存的配置。配置字段顺序不同不会触发“尚未保存”。管理 API 的 `config.missing` 是独立规则，示例为 `{"enabled":true,"to":"high"}`。省略时采用默认值，传 `null` 表示删除
 
-进程首次处理适用请求时加载规则，后续请求复用内存快照。管理页重新加载或成功保存后更新本进程的规则。读取失败时该次请求原样交给下一层，下一次重试读取。多个独立进程之间没有主动广播刷新
+请求处理时读取宿主私有状态的版本。版本未变则复用本进程已编译的规则；版本变化，包括其他 Gateway 或其他进程保存后，就重新加载规则。管理页重新加载或本进程成功保存后立即更新本进程的规则。读取失败时该次请求原样交给下一层，下一次重试读取
 
 ## 开发与验证
 
-使用 Rust 1.99.1、Node.js 24、pnpm 11。SDK 和打包工具对应 [RS 3ed61f941](https://github.com/zyycn/codex-proxy-rs/tree/3ed61f941ecd16ec4cd058465c0bdff3bb958660)。在本目录执行以下命令
+使用 Rust 1.99.1、Node.js 24、pnpm 11。SDK 和打包工具对应 [RS v3.70.0 / e110812f](https://github.com/zyycn/codex-proxy-rs/tree/e110812fe1b6726459ce709ec11e7cb4f59c9643)。在本目录执行以下命令
 
 ```sh
 corepack pnpm --dir frontend install --frozen-lockfile
@@ -71,7 +73,7 @@ rustup target add "$target"
 cargo zigbuild --manifest-path backend/Cargo.toml --release --locked --target "$target.2.28"
 cpr-plugin package --manifest plugin.json \
   --binary "backend/target/$target/release/reasoning-rewrite" \
-  --target "$target" --resource-map web=frontend/dist --output-dir dist/v0.1.3
+  --target "$target" --resource-map web=frontend/dist --output-dir dist/v0.1.4
 ```
 
 Linux ARM64 将 target 改为 `aarch64-unknown-linux-gnu`。Apple 芯片 Mac 使用 `aarch64-apple-darwin` 和 `cargo build --release --locked --manifest-path backend/Cargo.toml --target "$target"`，打包命令相同
